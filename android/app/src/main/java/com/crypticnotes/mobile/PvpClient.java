@@ -20,7 +20,8 @@ import java.util.UUID;
  * Talks to the hunter-prediction server. Worker threads only.
  *
  *   POST {server}/predict   {"version":1,"client":id,"rank":"六阶","map":"里奥的回忆","bans":["祭司","小说家","逃脱大师"],"recognized":0.75,"time":1763500000}
- *        -> {"id":"<match id>","hunters":[{"name":"红夫人","p":0.21}, ...]}
+ *        -> {"id":"<match id>","source":"model"|"default","hunters":[{"name":"红夫人","p":0.21}, ...],
+ *            "survivors":[{"name":"祭司","p":0.26}, ...]}   up to 8 worth bringing, best first; empty or absent = none
  *   POST {server}/report    the same fields plus "id" (echoed from /predict, may be null) and "hunter":"红夫人"
  *        -> any 2xx
  *
@@ -54,6 +55,12 @@ final class PvpClient {
          * the server's answer: no server, no reply, or a reply with no usable numbers in it.
          */
         boolean defaults;
+        /**
+         * The line-up the server recommends against the likely hunters, best first, under roster
+         * names (PvpRanking.lineup). Never null; empty whenever the hunters are only the default
+         * list, the server is an older one, or it had nothing to recommend.
+         */
+        List<PvpRanking.Guess> survivors=new ArrayList<>();
     }
     private static final int VERSION=1,CONNECT_MS=5000,READ_MS=8000,QUEUE_LIMIT=500;
 
@@ -77,6 +84,7 @@ final class PvpClient {
         PvpRoster roster=PvpRoster.get(context);
         Prediction prediction=new Prediction();
         List<String> names=new ArrayList<>();List<Double> probabilities=new ArrayList<>();
+        List<String> team=new ArrayList<>();List<Double> chances=new ArrayList<>();
         String server=server(context);
         if(server.isEmpty())prediction.offline="未设置服务器，按默认顺序";
         else try{
@@ -87,9 +95,16 @@ final class PvpClient {
                 JSONObject hunter=hunters.getJSONObject(i);
                 names.add(hunter.getString("name"));probabilities.add(hunter.optDouble("p",0));
             }
+            // An extra: read with opt* only, so whatever is wrong with it costs entries of its own, never the hunters.
+            JSONArray survivors="default".equals(answer.optString("source"))?null:answer.optJSONArray("survivors");
+            for(int i=0;survivors!=null && i<survivors.length();i++){
+                JSONObject survivor=survivors.optJSONObject(i);
+                if(survivor==null || !(survivor.opt("name") instanceof String))continue;
+                team.add(survivor.optString("name"));chances.add(survivor.optDouble("p",0));
+            }
         }catch(Exception error){
             android.util.Log.w("CrypticNotes","PVP predict failed",error);
-            names.clear();probabilities.clear();
+            names.clear();probabilities.clear();team.clear();chances.clear();
             prediction.offline="服务器没有回应，按默认顺序";
         }
         prediction.hunters=PvpRanking.order(roster.hunters,names,probabilities);
@@ -103,6 +118,8 @@ final class PvpClient {
             else prediction.offline="服务器的回应无效，按本段位出场率排列";
         }
         prediction.hunters=PvpRanking.order(roster.hunters,names,probabilities);
+        // The line-up answers the server's hunters: with only the default list there is none.
+        if(!prediction.defaults)prediction.survivors=PvpRanking.lineup(roster.survivors,team,chances,bans);
         return prediction;
     }
 

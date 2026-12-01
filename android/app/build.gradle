@@ -11,8 +11,8 @@ android {
         applicationId 'com.crypticnotes.mobile.v2'
         minSdk 26
         targetSdk 35
-        versionCode 70
-        versionName '0.6.62'
+        versionCode 73
+        versionName '0.6.65'
         def pvpUrl = '', pvpSha = '', pvpSize = 0L
         if (project.hasProperty('grayLabel')) {
             def label = project.property('grayLabel')

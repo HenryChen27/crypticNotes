@@ -595,6 +595,8 @@ public class CaptureService extends Service {
                         } else sample.hunters = PvpRanking.order(hunters,
                                 java.util.Arrays.asList("红夫人", "宿伞之魂", "歌剧演员", "隐士", "守夜人", "“使徒”", "红蝶", "蜡像师", "“杰克”", "破轮", "雕刻家", "渔女"),
                                 java.util.Arrays.asList(.214, .163, .121, .094, .077, .061, .048, .039, .031, .022, .012, .004));
+                        if (!sample.defaults) sample.survivors = PvpRanking.lineup(PvpRoster.get(CaptureService.this).survivors,
+                                java.util.Arrays.asList("机械师", "骑士", "先知", "祭司", "心理学家"), java.util.Arrays.asList(.26, .24, .19, .15, .11), pvpBans);
                         pvpAsked = new Object[]{getSharedPreferences("mobile", 0).getString("pvp_rank", ""), pvpMap, pvpBans, 1.0};
                         pvpPrediction = sample;
                         showPvpHud(); showPvpBars(false);
@@ -1065,9 +1067,10 @@ public class CaptureService extends Service {
         shell.animate().alpha(1f).setDuration(150).start();
     }
     /**
-     * The hunters as meters, most likely first: the five the server thinks
-     * most likely, or - when the server says nothing usable - every hunter's
-     * pick rate at the player's rank. Tapping a row frames it and turns the button into
+     * The hunters as meters, most likely first: every one the server gave a
+     * chance, or - when the server says nothing usable - every hunter's
+     * pick rate at the player's rank; five rows show and the list scrolls.
+     * Under it, when the server sent one, the recommended line-up. Tapping a row frames it and turns the button into
      * "confirm"; with nothing framed the button opens the full picker.
      *
      * Answering is what the list is for, so putting it aside is the easy
@@ -1080,7 +1083,8 @@ public class CaptureService extends Service {
     private View pvpHunterBars() throws Exception {
         PvpRoster roster = PvpRoster.get(this);
         final PvpClient.Prediction prediction = pvpPrediction;
-        java.util.List<PvpRanking.Guess> rows = PvpRanking.leading(prediction.hunters, prediction.defaults ? 0 : PVP_ROWS);
+        // Every hunter that carries a number, server's or pick rate alike; PVP_ROWS of them show, the rest are scrolled to.
+        java.util.List<PvpRanking.Guess> rows = PvpRanking.leading(prediction.hunters, 0);
         // Asked a second time (a new read, or closing down): answer or give it up, no putting it aside again.
         final boolean forced = pvpBarsForced;
         final LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1100,6 +1104,22 @@ public class CaptureService extends Service {
         // and of this header, where a finger that slides a little starts a drag instead of a tap.
         PvpGlyph close = new PvpGlyph(this, PvpGlyph.CLOSE, "放弃提交");
         pvpTap(close, this::abandonPvpAnswer);
+        // Keep the input visible beside the result: small banned-survivor portraits
+        // sit in the upper-left corner so the player can verify what the prediction
+        // was based on without opening the editor again.
+        LinearLayout context = new LinearLayout(this); context.setGravity(Gravity.CENTER_VERTICAL);
+        context.setPadding(Theme.px(this, 4), Theme.px(this, 2), Theme.px(this, 4), 0);
+        java.util.List<String> shownBans = pvpAsked == null ? pvpBans : (java.util.List<String>) pvpAsked[2];
+        if (shownBans != null) for (String banned : shownBans) {
+            Bitmap face = roster.portrait(banned);
+            if (face == null) continue;
+            ImageView icon = new ImageView(this); icon.setImageBitmap(face);
+            icon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            icon.setContentDescription("已禁用 " + PvpBanText.plain(banned));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(Theme.px(this, 22), Theme.px(this, 22));
+            ip.rightMargin = Theme.px(this, 3); context.addView(icon, ip);
+        }
+        if (context.getChildCount() > 0) open.addView(context, new LinearLayout.LayoutParams(wide, Theme.px(this, 27)));
         open.addView(top, new LinearLayout.LayoutParams(wide, Theme.px(this, 24)));
         LinearLayout lines = new LinearLayout(this); lines.setOrientation(LinearLayout.VERTICAL);
         // Drawn against the leader, so a handful of small numbers still differ.
@@ -1130,10 +1150,45 @@ public class CaptureService extends Service {
             lines.addView(row, new LinearLayout.LayoutParams(wide, rowHeight));
         }
         if (rows.size() > PVP_ROWS) {
+            // Built anew for every prediction, so it starts at the top. A vertical swipe is the ScrollView's own:
+            // it takes the gesture from the row under the finger (which then gets no click), and nothing above it
+            // listens - the window is dragged by the header and the fold bar only. The edge fades where more rows wait.
             ScrollView scroll = new ScrollView(this); scroll.setVerticalScrollBarEnabled(false);
+            scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            scroll.setVerticalFadingEdgeEnabled(true); scroll.setFadingEdgeLength(Theme.px(this, 18));
             scroll.addView(lines, new ScrollView.LayoutParams(wide, -2));
-            open.addView(scroll, new LinearLayout.LayoutParams(wide, rowHeight * PVP_ROWS));
+            open.addView(scroll, new LinearLayout.LayoutParams(wide, rowHeight * PvpRanking.shown(rows.size(), PVP_ROWS)));
         } else open.addView(lines, new LinearLayout.LayoutParams(wide, -2));
+        if (!prediction.survivors.isEmpty()) {
+            // The recommended line-up, to look at only: one low row (title beside, not above), because five
+            // rows, this and the foot have to fit the height of a landscape phone.
+            LinearLayout team = new LinearLayout(this); team.setGravity(Gravity.CENTER_VERTICAL);
+            team.setContentDescription("推荐阵容");
+            TextView title = label("推荐\n阵容", 10, Theme.MUTED, 0);
+            title.setPadding(Theme.px(this, 4), 0, 0, 0);
+            team.addView(title, new LinearLayout.LayoutParams(Theme.px(this, 32), -2));
+            for (int i = 0; i < Math.min(4, prediction.survivors.size()); i++) {
+                PvpRanking.Guess pick = prediction.survivors.get(i);
+                LinearLayout cell = new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                int size = Theme.px(this, 28);
+                Bitmap face = roster.portrait(pick.name);
+                if (face != null) {
+                    ImageView portrait = new ImageView(this); portrait.setImageBitmap(face);
+                    cell.addView(portrait, new LinearLayout.LayoutParams(size, size));
+                } else {
+                    View frame = new View(this); frame.setBackground(pvpPlate(0x14ffffff, 0x55ffffff, 8));
+                    cell.addView(frame, new LinearLayout.LayoutParams(size, size));
+                }
+                TextView name = label(PvpBanText.plain(pick.name), 9, Theme.TEXT, 0);
+                name.setGravity(Gravity.CENTER); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                cell.addView(name, new LinearLayout.LayoutParams(-1, -2));
+                cell.setContentDescription((PvpBanText.plain(pick.name) + " " + PvpRanking.percent(pick.probability)).trim());
+                team.addView(cell, new LinearLayout.LayoutParams(0, -2, 1));
+            }
+            LinearLayout.LayoutParams between = new LinearLayout.LayoutParams(wide, Theme.px(this, 42));
+            between.topMargin = Theme.px(this, 2);
+            open.addView(team, between);
+        }
         LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(wide, Theme.px(this, 46));
         below.topMargin = rows.isEmpty() ? 0 : Theme.px(this, 2);
         LinearLayout foot = new LinearLayout(this); foot.setGravity(Gravity.CENTER_VERTICAL);

@@ -50,6 +50,30 @@ final class PvpRanking {
         return out;
     }
 
+    /** How many rows of the in-game list show at once: all of them up to `limit`; the rest are scrolled to. */
+    static int shown(int rows,int limit){return Math.max(0,Math.min(rows,limit));}
+
+    /**
+     * The survivors the server recommends bringing, in the server's order (best
+     * first), under their roster names. Unlike order() nothing is added: names
+     * the roster does not know, repeats, banned survivors and probabilities
+     * that are not numbers are dropped, and no answer is no line-up.
+     */
+    static List<Guess> lineup(String[] roster,List<String> names,List<Double> probabilities,List<String> banned){
+        List<Guess> team=new ArrayList<>();
+        if(names==null)return team;
+        boolean[] used=new boolean[roster.length];
+        if(banned!=null)for(String ban:banned){int at=indexOf(roster,ban);if(at>=0)used[at]=true;}
+        for(int i=0;i<names.size();i++){
+            int at=indexOf(roster,names.get(i));
+            double p=probabilities!=null && i<probabilities.size() && probabilities.get(i)!=null?probabilities.get(i):0;
+            if(at<0 || used[at] || Double.isNaN(p))continue;
+            used[at]=true;
+            team.add(new Guess(roster[at],Math.max(0,Math.min(1,p))));
+        }
+        return team;
+    }
+
     /** The same guesses in the roster's own order (the order the characters came out in), for picking by hand. */
     static List<Guess> byRoster(String[] roster,List<Guess> ranked){
         List<Guess> out=new ArrayList<>(ranked);
